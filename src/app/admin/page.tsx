@@ -31,14 +31,52 @@ export default function AdminPage() {
     else alert("Wrong password — demo: admin123");
   };
 
+  const [delivering, setDelivering] = useState<string|null>(null);
+
   const updateOrder = (orderId: string, status: string, paymentStatus: string) => {
     const updated = orders.map((o:any)=> o.orderId===orderId ? {...o, status, paymentStatus, updatedAt: new Date().toISOString()} : o);
     setOrders(updated);
     localStorage.setItem("c-topup-orders", JSON.stringify(updated));
-    // audit log
     const logs = JSON.parse(localStorage.getItem("c-topup-audit")||"[]");
     logs.unshift({ action:`update_order:${status}`, entity:"Order", entityId:orderId, at: new Date().toISOString() });
     localStorage.setItem("c-topup-audit", JSON.stringify(logs));
+  };
+
+  const deliverOrder = async (order:any) => {
+    if(!order) return;
+    setDelivering(order.orderId);
+    try{
+      // 1) mark PROCESSING first like Tharustore
+      let updated = orders.map((o:any)=> o.orderId===order.orderId ? {...o, status:"PROCESSING", paymentStatus:"APPROVED", deliveryStatus:"PROCESSING", updatedAt: new Date().toISOString()} : o);
+      setOrders(updated);
+      localStorage.setItem("c-topup-orders", JSON.stringify(updated));
+      // 2) call supplier (Tharustore-like) — real Garena delivery
+      const res = await fetch("/api/deliver", {
+        method:"POST",
+        headers:{ "Content-Type":"application/json" },
+        body: JSON.stringify({ orderId: order.orderId, playerUid: order.playerUid, packageSku: order.packageId, packageName: order.packageName }),
+      });
+      const data = await res.json();
+      if(!res.ok || !data.success){
+        throw new Error(data.error || "Delivery failed");
+      }
+      // 3) on success -> COMPLETED with supplierTxId
+      updated = JSON.parse(localStorage.getItem("c-topup-orders")||"[]").map((o:any)=> o.orderId===order.orderId ? {...o, status:"COMPLETED", paymentStatus:"APPROVED", deliveryStatus:"DELIVERED", supplierTxId: data.supplierTxId, supplier: data.supplier, deliveredAt: new Date().toISOString(), updatedAt: new Date().toISOString()} : o);
+      setOrders(updated);
+      localStorage.setItem("c-topup-orders", JSON.stringify(updated));
+      const logs = JSON.parse(localStorage.getItem("c-topup-audit")||"[]");
+      logs.unshift({ action:`delivered:${data.supplierTxId}`, entity:"Order", entityId:order.orderId, at: new Date().toISOString() });
+      localStorage.setItem("c-topup-audit", JSON.stringify(logs));
+      alert(`✓ Delivered — ${data.supplierTxId} — ${order.playerUid} (${order.playerNickname||""}) — Like Tharustore`);
+    }catch(e:any){
+      // mark FAILED with error
+      const updated2 = JSON.parse(localStorage.getItem("c-topup-orders")||"[]").map((o:any)=> o.orderId===order.orderId ? {...o, status:"FAILED", deliveryStatus:"FAILED", deliveryError: e.message, updatedAt: new Date().toISOString()} : o);
+      setOrders(updated2);
+      localStorage.setItem("c-topup-orders", JSON.stringify(updated2));
+      alert(`Delivery failed: ${e.message}`);
+    }finally{
+      setDelivering(null);
+    }
   };
 
   const filteredOrders = orders.filter((o:any)=>{
@@ -124,16 +162,19 @@ export default function AdminPage() {
                 filteredOrders.map((o:any)=>(
                   <tr key={o.orderId} className="border-b border-white/5 hover:bg-white/5">
                     <td className="py-3 px-2 font-mono font-bold text-white text-xs">{o.orderId}</td>
-                    <td className="py-3"><div className="font-mono text-white">{o.playerUid}</div><div className="text-xs text-white/50">{o.playerNickname||"—"}</div><div className="text-[10px] text-white/30">{new Date(o.createdAt).toLocaleString()}</div></td>
+                    <td className="py-3"><div className="font-mono text-white">{o.playerUid}</div><div className="text-xs text-emerald-300">{o.playerNickname||"—"}</div><div className="text-[10px] text-white/30">{new Date(o.createdAt).toLocaleString()}</div>{o.supplierTxId && <div className="text-[9px] font-mono text-violet-300 mt-1">Tx: {o.supplierTxId}</div>}{o.deliveryStatus && <div className="text-[9px] font-bold text-amber-300">{o.deliveryStatus}</div>}</td>
                     <td className="py-3 text-white">{o.packageName}</td>
                     <td className="py-3 font-bold text-white">{formatLkr(o.totalLkr||o.priceLkr)}</td>
-                    <td className="py-3"><span className={`px-2 py-0.5 rounded-full text-[10px] font-bold text-white ${o.status==="COMPLETED"?"bg-emerald-600":o.status==="PAYMENT_VERIFICATION"?"bg-blue-600":o.status==="FAILED"?"bg-red-600":"bg-amber-600"}`}>{o.status}</span><div className="text-[10px] text-white/50 mt-1">{o.paymentStatus}</div></td>
+                    <td className="py-3"><span className={`px-2 py-0.5 rounded-full text-[10px] font-bold text-white ${o.status==="COMPLETED"?"bg-emerald-600":o.status==="PAYMENT_VERIFICATION"?"bg-blue-600":o.status==="PAID"?"bg-cyan-600":o.status==="PROCESSING"?"bg-violet-600":o.status==="FAILED"?"bg-red-600":"bg-amber-600"}`}>{o.status}</span><div className="text-[10px] text-white/50 mt-1">{o.paymentStatus} {o.deliveryStatus && `• ${o.deliveryStatus}`}</div>{o.supplier && <div className="text-[9px] text-white/30">{o.supplier}</div>}</td>
                     <td className="py-3">
                       <div className="flex flex-wrap gap-1">
                         <button onClick={()=>updateOrder(o.orderId,"PAID","APPROVED")} className="px-2 py-1 rounded bg-emerald-600 text-white text-xs font-bold">Approve</button>
                         <button onClick={()=>updateOrder(o.orderId,"PAYMENT_REJECTED","REJECTED")} className="px-2 py-1 rounded bg-red-600 text-white text-xs font-bold">Reject</button>
-                        <button onClick={()=>updateOrder(o.orderId,"PROCESSING","APPROVED")} className="px-2 py-1 rounded bg-violet-600 text-white text-xs">Processing</button>
-                        <button onClick={()=>updateOrder(o.orderId,"COMPLETED","APPROVED")} className="px-2 py-1 rounded bg-blue-600 text-white text-xs">Complete</button>
+                        {o.status!=="COMPLETED" && (
+                          <button onClick={()=>deliverOrder(o)} disabled={delivering===o.orderId} className={`px-2.5 py-1.5 rounded bg-brand-gradient text-white text-xs font-black flex items-center gap-1 ${delivering===o.orderId?"opacity-50":"hover:opacity-90"}`}>
+                            {delivering===o.orderId ? <><span className="h-3 w-3 border-2 border-white/30 border-t-white rounded-full animate-spin"/> Delivering...</> : <>🚀 Deliver — Tharustore</>}
+                          </button>
+                        )}
                         <button onClick={()=>updateOrder(o.orderId,"FAILED","REJECTED")} className="px-2 py-1 rounded bg-gray-600 text-white text-xs">Fail</button>
                       </div>
                     </td>

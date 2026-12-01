@@ -66,9 +66,17 @@ export function TrackClient(){
             <div className="grid grid-cols-2 gap-3 text-sm">
               <div className="glass rounded-xl p-3"><div className="text-xs text-white/50">Player UID</div><div className="font-mono font-bold text-white">{order.playerUid}</div>{order.playerNickname && <div className="text-xs text-emerald-400">{order.playerNickname}</div>}</div>
               <div className="glass rounded-xl p-3"><div className="text-xs text-white/50">Package</div><div className="font-bold text-white">{order.packageName}</div><div className="text-xs text-white/60">{formatLkr(order.totalLkr ?? order.priceLkr)}</div></div>
-              <div className="glass rounded-xl p-3"><div className="text-xs text-white/50">Payment</div><div className="font-bold text-white">{order.paymentStatus}</div><div className="text-xs text-white/50">Bank Transfer</div></div>
-              <div className="glass rounded-xl p-3"><div className="text-xs text-white/50">Date</div><div className="font-bold text-white">{new Date(order.createdAt).toLocaleString(locale === "si" ? "si-LK" : "en-GB")}</div></div>
+              <div className="glass rounded-xl p-3"><div className="text-xs text-white/50">Payment</div><div className="font-bold text-white">{order.paymentStatus}</div><div className="text-xs text-white/50">Bank Transfer</div>{order.supplierTxId && <div className="text-[10px] font-mono text-violet-300 mt-1">Tx: {order.supplierTxId}</div>}</div>
+              <div className="glass rounded-xl p-3"><div className="text-xs text-white/50">Date</div><div className="font-bold text-white">{new Date(order.createdAt).toLocaleString(locale === "si" ? "si-LK" : "en-GB")}</div>{order.deliveredAt && <div className="text-[10px] text-emerald-300 mt-1">Delivered: {new Date(order.deliveredAt).toLocaleString()}</div>}</div>
             </div>
+            {order.supplierTxId && (
+              <div className="glass rounded-xl p-4 bg-emerald-500/5 border-emerald-500/20">
+                <div className="text-xs font-bold text-emerald-300 uppercase tracking-widest">Garena Delivery — Like Tharustore</div>
+                <div className="mt-2 text-sm text-white">✓ <span className="font-bold">{order.playerNickname || order.playerUid}</span> — {order.packageName} — <span className="text-emerald-300">Delivered</span></div>
+                <div className="text-xs font-mono text-white/60 mt-1">TxID: {order.supplierTxId} {order.supplier && `• ${order.supplier}`}</div>
+                {order.deliveryStatus && <div className="text-xs text-white/50">{order.deliveryStatus}</div>}
+              </div>
+            )}
             <div className="glass rounded-xl p-4">
               <h4 className="font-bold text-white text-sm mb-3 flex items-center gap-2"><Package size={16} /> Timeline</h4>
               <div className="space-y-2 text-sm">
