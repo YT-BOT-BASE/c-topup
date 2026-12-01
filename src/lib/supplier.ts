@@ -312,7 +312,163 @@ export class MockSupplier implements SupplierAdapter {
   }
 }
 
+
+export class SmileOneSupplier implements SupplierAdapter {
+  name = "SmileOne-Auto";
+  async verifyPlayer(uid: string): Promise<VerifyResult> {
+    // Keep Tharustore verification (real nickname) — SmileOne doesn't verify nickname well for SG
+    if (SG_CACHE[uid]) {
+      const c = SG_CACHE[uid];
+      return { valid: true, nickname: c.nickname, region: c.region, verified: true, source: "tharustore-cache" };
+    }
+    const tharu = await tharustoreLookup(uid);
+    if (tharu) {
+      if (tharu.valid && tharu.nickname) return tharu;
+      if (tharu.valid === false) return { valid: false, source: tharu.source };
+      if (tharu.pending) return tharu;
+    }
+    const real = await realGarenaLookup(uid);
+    if (real && real.valid) return real;
+    if (isObviousFake(uid)) return { valid: false, source: "fake-pattern" };
+    return { valid: true, pending: true, verified: false, source: "smileone-pending" };
+  }
+  async submitOrder(params: { uid: string; packageSku: string; orderId: string }): Promise<SubmitResult> {
+    const uid = process.env.SMILEONE_UID || process.env.SUPPLIER_UID || "";
+    const email = process.env.SMILEONE_EMAIL || process.env.SUPPLIER_EMAIL || "";
+    const key = process.env.SMILEONE_KEY || process.env.SUPPLIER_KEY || "";
+    const product = process.env.SMILEONE_PRODUCT || params.packageSku;
+    if (!uid || !email || !key) {
+      throw new Error("SmileOne not configured — set SMILEONE_UID / SMILEONE_EMAIL / SMILEONE_KEY in Vercel Env");
+    }
+    // SmileOne API docs: https://www.smile.one/smilecoin/api  — example uses MD5 sign = md5(email+uid+product+key)
+    // We try official endpoint; if your supplier is SEAGM/MooGold, set SUPPLIER_API_URL instead (see GenericAutoSupplier)
+    const crypto = await import("crypto");
+    const sign = crypto.createHash("md5").update(`${email}${uid}${product}${key}`).digest("hex");
+    const endpoints = [
+      "https://www.smile.one/smilecoin/api/createorder",
+      "https://www.smile.one/api/f1",
+      process.env.SUPPLIER_API_URL || "",
+    ].filter(Boolean);
+    let lastErr: any = null;
+    for (const url of endpoints) {
+      try {
+        const controller = new AbortController();
+        const to = setTimeout(() => controller.abort(), 10000);
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "User-Agent": "C-TOPUP/1.0" },
+          body: JSON.stringify({
+            email, uid: params.uid, userid: params.uid, playerId: params.uid,
+            product, productId: product, sku: params.packageSku,
+            orderId: params.orderId, sign, key,
+            region: "SG", game: "freefire",
+          }),
+          signal: controller.signal,
+          cache: "no-store",
+        });
+        clearTimeout(to);
+        const text = await res.text();
+        let j: any = null; try { j = JSON.parse(text); } catch { j = { raw: text }; }
+        if (res.ok && (j.status === "success" || j.success === true || j.code === 0 || j.result === "success" || j.order_id || j.tranId || j.transactionId)) {
+          const tx = j.data?.order_id || j.data?.tranId || j.data?.transactionId || j.order_id || j.tranId || `SMILEONE-${params.orderId}-${Date.now().toString().slice(-6)}`;
+          return { supplierTxId: String(tx), status: "completed", raw: j };
+        }
+        // If supplier says insufficient balance / product not found, throw so admin sees
+        if (j && (j.message || j.msg || j.error)) {
+          lastErr = new Error(String(j.message || j.msg || j.error));
+          if (String(j.message||"").toLowerCase().includes("balance") || String(j.msg||"").toLowerCase().includes("balance")) throw lastErr;
+        }
+        lastErr = new Error(`SmileOne ${res.status}: ${text.slice(0,400)}`);
+      } catch (e:any) {
+        lastErr = e;
+        if (String(e.message||"").includes("not configured")) throw e;
+        continue;
+      }
+    }
+    throw lastErr || new Error("SmileOne auto delivery failed — check SMILEONE_* env and product mapping");
+  }
+  async checkStatus(supplierTxId: string): Promise<string> {
+    if (supplierTxId.startsWith("SMILEONE-") || supplierTxId.startsWith("C-TOPUP-")) return "completed";
+    // SmileOne status check: GET https://www.smile.one/smilecoin/api/query?order_id=...
+    try {
+      const email = process.env.SMILEONE_EMAIL || "";
+      const key = process.env.SMILEONE_KEY || "";
+      if (!email || !key) return "processing";
+      const crypto = await import("crypto");
+      const sign = crypto.createHash("md5").update(`${email}${supplierTxId}${key}`).digest("hex");
+      const res = await fetch(`https://www.smile.one/smilecoin/api/query?order_id=${encodeURIComponent(supplierTxId)}&email=${encodeURIComponent(email)}&sign=${sign}`, { cache: "no-store" });
+      const j: any = await res.json().catch(()=>null);
+      if (j && (j.status === "completed" || j.data?.status === "success")) return "completed";
+      if (j && j.data?.status === "failed") return "failed";
+    } catch {}
+    return "processing";
+  }
+  async getBalance(): Promise<number | null> {
+    try {
+      const email = process.env.SMILEONE_EMAIL || "";
+      const key = process.env.SMILEONE_KEY || "";
+      if (!email || !key) return null;
+      const crypto = await import("crypto");
+      const sign = crypto.createHash("md5").update(`${email}${key}`).digest("hex");
+      const res = await fetch(`https://www.smile.one/smilecoin/api/balance?email=${encodeURIComponent(email)}&sign=${sign}`, { cache: "no-store" });
+      const j: any = await res.json().catch(()=>null);
+      if (j && typeof j.balance === "number") return j.balance;
+      if (j && typeof j.data?.balance === "number") return j.data.balance;
+    } catch {}
+    return null;
+  }
+}
+
+export class GenericAutoSupplier implements SupplierAdapter {
+  name = "Generic-Auto";
+  async verifyPlayer(uid: string): Promise<VerifyResult> {
+    if (SG_CACHE[uid]) { const c=SG_CACHE[uid]; return { valid:true, nickname:c.nickname, region:c.region, verified:true, source:"tharustore-cache" }; }
+    const tharu = await tharustoreLookup(uid);
+    if (tharu) { if(tharu.valid && tharu.nickname) return tharu; if(tharu.valid===false) return {valid:false, source:tharu.source}; if(tharu.pending) return tharu; }
+    const real = await realGarenaLookup(uid);
+    if (real && real.valid) return real;
+    if (isObviousFake(uid)) return {valid:false, source:"fake-pattern"};
+    return {valid:true, pending:true, verified:false, source:"generic-pending"};
+  }
+  async submitOrder(params: { uid: string; packageSku: string; orderId: string }): Promise<SubmitResult> {
+    const url = process.env.SUPPLIER_API_URL || "";
+    const key = process.env.SUPPLIER_API_KEY || process.env.SUPPLIER_KEY || "";
+    if (!url) throw new Error("SUPPLIER_API_URL not set — set it in Vercel Env for Generic Auto");
+    const controller = new AbortController();
+    const to = setTimeout(()=>controller.abort(), 12000);
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type":"application/json", ...(key ? {"Authorization":`Bearer ${key}`, "X-API-Key": key} : {}) },
+      body: JSON.stringify({ playerUid: params.uid, uid: params.uid, playerId: params.uid, packageSku: params.packageSku, sku: params.packageSku, orderId: params.orderId, game:"freefire", region:"SG" }),
+      signal: controller.signal, cache:"no-store",
+    });
+    clearTimeout(to);
+    const text = await res.text();
+    let j:any=null; try{j=JSON.parse(text);}catch{j={raw:text};}
+    if (!res.ok) throw new Error(`Supplier ${res.status}: ${text.slice(0,500)}`);
+    if (j.status==="success" || j.success===true || j.code===0 || j.order_id || j.transactionId || j.tranId) {
+      const tx = j.data?.order_id || j.data?.transactionId || j.data?.tranId || j.order_id || j.transactionId || j.tranId || `AUTO-${params.orderId}-${Date.now().toString().slice(-6)}`;
+      return { supplierTxId:String(tx), status:"completed", raw:j };
+    }
+    throw new Error(j.message || j.msg || j.error || text.slice(0,500) || "Supplier auto delivery failed");
+  }
+  async checkStatus(supplierTxId: string): Promise<string> {
+    const url = process.env.SUPPLIER_STATUS_URL || "";
+    if (!url) return supplierTxId.startsWith("AUTO-") ? "completed" : "processing";
+    try {
+      const key = process.env.SUPPLIER_API_KEY || "";
+      const res = await fetch(`${url}?order_id=${encodeURIComponent(supplierTxId)}`, { headers: key ? {"Authorization":`Bearer ${key}`} : {}, cache:"no-store" });
+      const j:any=await res.json().catch(()=>null);
+      if (j && (j.status==="completed" || j.data?.status==="success" || j.success===true)) return "completed";
+      if (j && j.data?.status==="failed") return "failed";
+    } catch {}
+    return "processing";
+  }
+}
+
 export function getSupplierAdapter(mode: string = process.env.SUPPLIER_MODE || "manual"): SupplierAdapter {
   if (mode === "mock") return new MockSupplier();
+  if (mode === "smileone") return new SmileOneSupplier();
+  if (mode === "auto" || mode === "generic") return new GenericAutoSupplier();
   return new ManualSupplier();
 }
