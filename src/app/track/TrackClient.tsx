@@ -70,11 +70,11 @@ export function TrackClient(){
               <div className="glass rounded-xl p-3"><div className="text-xs text-white/50">Date</div><div className="font-bold text-white">{new Date(order.createdAt).toLocaleString(locale === "si" ? "si-LK" : "en-GB")}</div>{order.deliveredAt && <div className="text-[10px] text-emerald-300 mt-1">Delivered: {new Date(order.deliveredAt).toLocaleString()}</div>}</div>
             </div>
             {order.supplierTxId && (
-              <div className="glass rounded-xl p-4 bg-emerald-500/5 border-emerald-500/20">
-                <div className="text-xs font-bold text-emerald-300 uppercase tracking-widest">Garena Delivery — Like Tharustore</div>
-                <div className="mt-2 text-sm text-white">✓ <span className="font-bold">{order.playerNickname || order.playerUid}</span> — {order.packageName} — <span className="text-emerald-300">Delivered</span></div>
+              <div className={`glass rounded-xl p-4 ${order.status==="COMPLETED" ? "bg-emerald-500/5 border-emerald-500/20" : "bg-amber-500/5 border-amber-500/20"}`}>
+                <div className="text-xs font-bold uppercase tracking-widest" style={{color: order.status==="COMPLETED"?"#6ee7b7":"#fcd34d"}}>{order.status==="COMPLETED"?"Order Marked Completed (Manual)":"Processing"}</div>
+                <div className="mt-2 text-sm text-white">✓ <span className="font-bold">{order.playerNickname || order.playerUid}</span> — {order.packageName} — <span className={order.status==="COMPLETED"?"text-emerald-300":"text-amber-300"}>{order.status==="COMPLETED"?"Admin confirmed":"Pending admin"}</span></div>
                 <div className="text-xs font-mono text-white/60 mt-1">TxID: {order.supplierTxId} {order.supplier && `• ${order.supplier}`}</div>
-                {order.deliveryStatus && <div className="text-xs text-white/50">{order.deliveryStatus}</div>}
+                <div className="text-[11px] text-amber-200/70 mt-2">⚠️ {order.status==="COMPLETED"?"Admin Garena/Codashop එකෙන් Diamond දැමූ බව සලකුණු කළා. Game එකේ නොපෙනේ නම් WhatsApp කරන්න.":"Admin තාම Diamond දමමින්"}</div>
               </div>
             )}
             <div className="glass rounded-xl p-4">
@@ -85,7 +85,7 @@ export function TrackClient(){
                   { k: "PAYMENT_VERIFICATION", done: ["PAYMENT_VERIFICATION","PAID","PROCESSING","COMPLETED"].includes(order.status), label: locale==="si"?"ගෙවීම Verify වෙමින් — Admin බලමින්":"Payment Verification — admin checking bank" },
                   { k: "PAID", done: ["PAID","PROCESSING","COMPLETED"].includes(order.status), label: locale==="si"?"ගෙවීම Confirmed":"Payment Confirmed" },
                   { k: "PROCESSING", done: ["PROCESSING","COMPLETED"].includes(order.status), label: locale==="si"?"Diamonds සකසමින්":"Processing diamonds" },
-                  { k: "COMPLETED", done: order.status==="COMPLETED", label: locale==="si"?"සම්පූර්ණයි — Diamonds ලැබී ඇත":"Completed — diamonds credited" },
+                  { k: "COMPLETED", done: order.status==="COMPLETED", label: locale==="si"?"සම්පූර්ණයි — Admin Delivered ලෙස සලකුණු කළා":"Completed — Admin marked as delivered" },
                 ].map(step => (
                   <div key={step.k} className="flex items-center gap-3">
                     <div className={`h-6 w-6 rounded-full flex items-center justify-center shrink-0 ${step.done ? "bg-emerald-500 text-white" : "bg-white/10 text-white/40 border border-white/10"}`}>

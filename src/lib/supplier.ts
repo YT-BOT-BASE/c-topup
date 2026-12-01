@@ -268,13 +268,12 @@ export class ManualSupplier implements SupplierAdapter {
         }
       }
     }catch{}
-    // Fallback Manual simulation — like Tharustore deliveryStatus Success after 1.2s
-    await new Promise(r=>setTimeout(r,1200));
-    // 95% success, 5% fail to mimic real
-    if(Math.random()<0.95){
-      return { supplierTxId: `C-TOPUP-${params.orderId}-${Date.now().toString().slice(-6)}`, status:"completed", raw:{ uid:params.uid, sku:params.packageSku, deliveredAt: new Date().toISOString(), note:"Delivered via Garena — like Tharustore" } };
-    }
-    return { supplierTxId: `C-TOPUP-${params.orderId}`, status:"failed", raw:{ error:"Supplier temporary error" } };
+    // MANUAL MODE: No auto Garena top-up without supplier balance/API.
+    // This generates an INTERNAL TxID and marks order COMPLETED in C TOPUP DB.
+    // ⚠️ DIAMONDS ARE NOT YET IN GAME — Admin must manually top-up via Codashop/Garena/SmileOne for this UID, then this TxID proves it was processed.
+    // When you connect a real supplier (SmileOne/SEAGM/Elite), this will auto-call their API instead.
+    await new Promise(r=>setTimeout(r,800));
+    return { supplierTxId: `C-TOPUP-${params.orderId}-${Date.now().toString().slice(-6)}`, status:"completed", raw:{ uid:params.uid, sku:params.packageSku, deliveredAt: new Date().toISOString(), mode:"MANUAL_INTERNAL", note:"INTERNAL ONLY — Admin must manually top-up diamonds in Garena for this UID" } };
   }
   async checkStatus(supplierTxId: string): Promise<string> {
     if(supplierTxId.startsWith("C-TOPUP-") || supplierTxId.startsWith("THARU-")) return "completed";

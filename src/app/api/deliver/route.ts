@@ -28,8 +28,10 @@ export async function POST(req: Request){
       supplierTxId: result.supplierTxId,
       status: status || result.status,
       raw: result.raw,
-      message: status === "completed" ? "Delivered via Garena — diamonds credited" : "Processing — supplier accepted",
-      messageSi: status === "completed" ? "Garena හරහා Delivered — Diamonds ලැබී ඇත" : "සකසමින් — Supplier පිළිගත්තා",
+      message: status === "completed" ? "Order marked COMPLETED (Manual) — Admin must top-up diamonds manually in Garena/Codashop" : "Processing — supplier accepted",
+      messageSi: status === "completed" ? "Order COMPLETED ලෙස සලකුණු කළා (Manual) — Admin Garena/Codashop එකෙන් Diamond දාන්න ඕන" : "සකසමින් — Supplier පිළිගත්තා",
+      warning: "NO_AUTO_TOPUP — This TxID is internal only. Diamonds are NOT auto-credited to Free Fire until admin tops up manually or connects SmileOne/SEAGM API.",
+      warningSi: "AUTO නොවේ — මේ TxID එක C TOPUP ඇතුළත පමණයි. Admin අතින් Garena එකේ Diamond දැමුවොත් විතරයි game එකට වැටෙන්නේ",
     });
   }catch(e:any){
     return NextResponse.json({ success:false, error: e.message || "Delivery failed", messageSi: "Delivery අසාර්ථකයි" }, { status: 500 });

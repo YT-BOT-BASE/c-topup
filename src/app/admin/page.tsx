@@ -67,7 +67,7 @@ export default function AdminPage() {
       const logs = JSON.parse(localStorage.getItem("c-topup-audit")||"[]");
       logs.unshift({ action:`delivered:${data.supplierTxId}`, entity:"Order", entityId:order.orderId, at: new Date().toISOString() });
       localStorage.setItem("c-topup-audit", JSON.stringify(logs));
-      alert(`✓ Delivered — ${data.supplierTxId} — ${order.playerUid} (${order.playerNickname||""}) — Like Tharustore`);
+      alert(`✓ Order COMPLETED (Manual) — ${data.supplierTxId}\nUID: ${order.playerUid} (${order.playerNickname||""}) — ${order.packageName}\n\n⚠️ AUTO DIAMOND වැටෙන්නේ නෑ!\nAdmin ඔයා Garena/Codashop/SmileOne එකෙන් අතින් Diamond දාන්න ඕන.\nමේ TxID එක C TOPUP ඇතුළත සලකුණ පමණයි.\n\nLike Tharustore AUTO වෙන්න SmileOne/SEAGM API connect කරන්න.`);
     }catch(e:any){
       // mark FAILED with error
       const updated2 = JSON.parse(localStorage.getItem("c-topup-orders")||"[]").map((o:any)=> o.orderId===order.orderId ? {...o, status:"FAILED", deliveryStatus:"FAILED", deliveryError: e.message, updatedAt: new Date().toISOString()} : o);
@@ -172,7 +172,7 @@ export default function AdminPage() {
                         <button onClick={()=>updateOrder(o.orderId,"PAYMENT_REJECTED","REJECTED")} className="px-2 py-1 rounded bg-red-600 text-white text-xs font-bold">Reject</button>
                         {o.status!=="COMPLETED" && (
                           <button onClick={()=>deliverOrder(o)} disabled={delivering===o.orderId} className={`px-2.5 py-1.5 rounded bg-brand-gradient text-white text-xs font-black flex items-center gap-1 ${delivering===o.orderId?"opacity-50":"hover:opacity-90"}`}>
-                            {delivering===o.orderId ? <><span className="h-3 w-3 border-2 border-white/30 border-t-white rounded-full animate-spin"/> Delivering...</> : <>🚀 Deliver — Tharustore</>}
+                            {delivering===o.orderId ? <><span className="h-3 w-3 border-2 border-white/30 border-t-white rounded-full animate-spin"/> Saving...</> : <>✓ Mark Delivered (Manual)</>}
                           </button>
                         )}
                         <button onClick={()=>updateOrder(o.orderId,"FAILED","REJECTED")} className="px-2 py-1 rounded bg-gray-600 text-white text-xs">Fail</button>
