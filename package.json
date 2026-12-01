@@ -10,8 +10,10 @@
   },
   "dependencies": {
     "@prisma/client": "^7.10.1",
+    "@spinzaf/freefire-api": "^2.0.0",
     "bcryptjs": "^3.0.3",
     "date-fns": "^4.4.0",
+    "ffapis": "^3.0.1",
     "framer-motion": "^14.14.0",
     "lucide-react": "^1.84.0",
     "next": "16.4.6",
