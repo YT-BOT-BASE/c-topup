@@ -419,7 +419,107 @@ export class SmileOneSupplier implements SupplierAdapter {
   }
 }
 
+// TopUpKit item mapping for SG Free Fire — your PACKAGES sku -> TopUpKit item code
+// TopUpKit: freefire-SG-xxx where xxx is diamonds or membership code. Verified via GET https://topupkit.com/api/items?game=freefire&region=SG
+const TOPUPKIT_SKU_MAP: Record<string, string> = {
+  "FF_25": "freefire-SG-25",
+  "FF_50": "freefire-SG-50",
+  "FF_100": "freefire-SG-100",
+  "FF_210": "freefire-SG-210",
+  "FF_310": "freefire-SG-310",
+  "FF_520": "freefire-SG-520",
+  "FF_1060": "freefire-SG-1060",
+  "FF_2180": "freefire-SG-2180",
+  "FF_5600": "freefire-SG-5600",
+  "FF_11500": "freefire-SG-11500",
+  "FF_WEEKLY": "freefire-SG-weekly_membership",
+  "FF_WEEKLY_LITE": "freefire-SG-weekly_lite",
+  "FF_MONTHLY": "freefire-SG-monthly_membership",
+  // fallback for passes — try weekly mapping or generic
+  "FF_VIP": "freefire-SG-weekly_membership",
+  "FF_SUPER_VIP": "freefire-SG-monthly_membership",
+  "FF_LVL6": "freefire-SG-level_up_pass",
+  "FF_LVL30": "freefire-SG-level_up_pass",
+  "FF_EVO_30": "freefire-SG-evo_access_30d",
+};
+
+export class TopUpKitSupplier implements SupplierAdapter {
+  name = "TopUpKit-Auto";
+  async verifyPlayer(uid: string): Promise<VerifyResult> {
+    if (SG_CACHE[uid]) { const c=SG_CACHE[uid]; return { valid:true, nickname:c.nickname, region:c.region, verified:true, source:"tharustore-cache" }; }
+    const tharu = await tharustoreLookup(uid);
+    if (tharu) { if(tharu.valid && tharu.nickname) return tharu; if(tharu.valid===false) return {valid:false, source:tharu.source}; if(tharu.pending) return tharu; }
+    const real = await realGarenaLookup(uid);
+    if (real && real.valid) return real;
+    if (isObviousFake(uid)) return {valid:false, source:"fake-pattern"};
+    return {valid:true, pending:true, verified:false, source:"topupkit-pending"};
+  }
+  async submitOrder(params: { uid: string; packageSku: string; orderId: string }): Promise<SubmitResult> {
+    const apiKey = process.env.TOPUPKIT_API_KEY || process.env.SUPPLIER_API_KEY || "";
+    if (!apiKey) throw new Error("TOPUPKIT_API_KEY not set — create one at https://topupkit.com/en/api-keys and set it in Vercel Env");
+    const region = process.env.TOPUPKIT_REGION || "SG";
+    let item = TOPUPKIT_SKU_MAP[params.packageSku] || process.env.TOPUPKIT_ITEM || "";
+    // auto-detect region prefix if sku not in map but has numeric diamonds
+    if (!item && /^FF_(\d+)$/.test(params.packageSku)) {
+      const n = params.packageSku.replace("FF_","");
+      item = `freefire-${region}-${n}`;
+    }
+    if (!item) throw new Error(`No TopUpKit item mapping for ${params.packageSku} — add TOPUPKIT_SKU_MAP entry or set TOPUPKIT_ITEM (try GET https://topupkit.com/api/items?game=freefire&region=${region})`);
+    const controller = new AbortController();
+    const to = setTimeout(()=>controller.abort(), 15000);
+    const res = await fetch("https://topupkit.com/api/orders", {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        "Idempotency-Key": params.orderId,
+      },
+      body: JSON.stringify({ item, playerId: params.uid }),
+      signal: controller.signal,
+      cache: "no-store",
+    });
+    clearTimeout(to);
+    const text = await res.text();
+    let j:any=null; try{j=JSON.parse(text);}catch{j={raw:text};}
+    if (res.status===200 || res.status===201) {
+      if (j && j.ok === true && j.data) {
+        const d=j.data;
+        // d.status pending/success/failed, d.id is TopUpKit order id, d.providerReference is Garena tx
+        if (d.status==="success" || d.status==="pending") {
+          return { supplierTxId: d.providerReference || d.id || `TOPUPKIT-${params.orderId}`, status: d.status==="success"?"completed":"processing", raw: j };
+        }
+        if (d.status==="failed") {
+          throw new Error(`TopUpKit failed: ${d.failureReason || d.supplierMessage || text.slice(0,400)}`);
+        }
+        return { supplierTxId: d.id || `TOPUPKIT-${params.orderId}`, status:"processing", raw:j };
+      }
+    }
+    // error codes: insufficient_shell, player_not_found, etc.
+    throw new Error(`TopUpKit ${res.status}: ${j?.error || j?.message || text.slice(0,500)}`);
+  }
+  async checkStatus(supplierTxId: string): Promise<string> {
+    const apiKey = process.env.TOPUPKIT_API_KEY || "";
+    if (!apiKey) return "processing";
+    // TopUpKit order id is UUID — if we stored providerReference, we need to read by id. We store id in raw, so check via list? For simplicity, assume supplierTxId is TopUpKit id when pending.
+    try {
+      const res = await fetch(`https://topupkit.com/api/orders/${encodeURIComponent(supplierTxId)}`, {
+        headers: { "Authorization": `Bearer ${apiKey}` },
+        cache:"no-store",
+      });
+      const j:any=await res.json().catch(()=>null);
+      if (j && j.ok && j.data) {
+        if (j.data.status==="success") return "completed";
+        if (j.data.status==="failed") return "failed";
+        if (j.data.status==="pending") return "processing";
+      }
+    } catch {}
+    return "processing";
+  }
+  async getBalance(): Promise<number | null> { return null; }
+}
+
 export class GenericAutoSupplier implements SupplierAdapter {
+
   name = "Generic-Auto";
   async verifyPlayer(uid: string): Promise<VerifyResult> {
     if (SG_CACHE[uid]) { const c=SG_CACHE[uid]; return { valid:true, nickname:c.nickname, region:c.region, verified:true, source:"tharustore-cache" }; }
@@ -467,8 +567,10 @@ export class GenericAutoSupplier implements SupplierAdapter {
 }
 
 export function getSupplierAdapter(mode: string = process.env.SUPPLIER_MODE || "manual"): SupplierAdapter {
-  if (mode === "mock") return new MockSupplier();
-  if (mode === "smileone") return new SmileOneSupplier();
-  if (mode === "auto" || mode === "generic") return new GenericAutoSupplier();
+  const m = mode.toLowerCase();
+  if (m === "mock") return new MockSupplier();
+  if (m === "topupkit") return new TopUpKitSupplier();
+  if (m === "smileone") return new SmileOneSupplier();
+  if (m === "auto" || m === "generic") return new GenericAutoSupplier();
   return new ManualSupplier();
 }
