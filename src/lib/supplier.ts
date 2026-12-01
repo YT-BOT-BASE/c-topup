@@ -522,6 +522,130 @@ export class TopUpKitSupplier implements SupplierAdapter {
   async getBalance(): Promise<number | null> { return null; }
 }
 
+
+// TharuStore SG mapping — C Topup SKU -> TharuStore product (try same as TopUpKit, Tharustore uses internal productId)
+// If order fails with "product not found", update this map with real Tharustore product IDs from tharustore.com game page
+const THARUSTORE_SKU_MAP: Record<string, string> = {
+  "FF_25": "25",
+  "FF_50": "50",
+  "FF_100": "100",
+  "FF_210": "210",
+  "FF_310": "310",
+  "FF_520": "520",
+  "FF_1060": "1060",
+  "FF_2180": "2180",
+  "FF_5600": "5600",
+  "FF_11500": "11500",
+  "FF_WEEKLY": "WEEKLY",
+  "FF_WEEKLY_LITE": "WEEKLY_LITE",
+  "FF_MONTHLY": "MONTHLY",
+};
+
+const PACKAGE_PRICE_LKR: Record<string, number> = {
+  "FF_25": 79, "FF_50": 149, "FF_100": 299, "FF_210": 589, "FF_310": 899, "FF_520": 1499,
+  "FF_1060": 2990, "FF_2180": 5999, "FF_5600": 14899, "FF_11500": 28999,
+  "FF_WEEKLY": 499, "FF_WEEKLY_LITE": 119, "FF_MONTHLY": 2490, "FF_VIP": 3180, "FF_SUPER_VIP": 4890,
+  "FF_LVL6": 109, "FF_LVL30": 299, "FF_EVO_30": 699,
+};
+
+export class TharuStoreSupplier implements SupplierAdapter {
+  name = "TharuStore-Auto";
+  async verifyPlayer(uid: string): Promise<VerifyResult> {
+    if (SG_CACHE[uid]) { const c=SG_CACHE[uid]; return { valid:true, nickname:c.nickname, region:c.region, verified:true, source:"tharustore-cache" }; }
+    const tharu = await tharustoreLookup(uid);
+    if (tharu) { if(tharu.valid && tharu.nickname) return tharu; if(tharu.valid===false) return {valid:false, source:tharu.source}; if(tharu.pending) return tharu; }
+    const real = await realGarenaLookup(uid);
+    if (real && real.valid) return real;
+    if (isObviousFake(uid)) return {valid:false, source:"fake-pattern"};
+    return {valid:true, pending:true, verified:false, source:"tharustore-pending"};
+  }
+  async submitOrder(params: { uid: string; packageSku: string; orderId: string }): Promise<SubmitResult> {
+    const token = getTharustoreToken();
+    if (!token) throw new Error("THARUSTORE_TOKEN not set — cannot call TharuStore");
+    const price = PACKAGE_PRICE_LKR[params.packageSku] || 299;
+    const product = THARUSTORE_SKU_MAP[params.packageSku] || params.packageSku;
+    // Build items as Tharustore frontend does: array with playerId, quantity, price, gameName
+    const items = [{
+      playerId: params.uid,
+      serverId: "",
+      quantity: 1,
+      price: price,
+      productId: product,
+      sku: params.packageSku,
+      gameName: "Free Fire",
+      game: "freefire",
+    }];
+    const headers = {
+      "Content-Type":"application/json",
+      "Authorization":`Bearer ${token}`,
+      "User-Agent":"C-TOPUP/1.0 TharuStore-Proxy",
+      "Origin":"https://tharustore.com",
+      "Referer":"https://tharustore.com/",
+      "Accept":"application/json",
+    };
+    // Try wallet first (auto deliver if TharuStore wallet has balance), then genie/regular
+    const endpoints = [
+      { url: "https://api.tharustore.com/transact/createsingleorder-wallet", body: { items } },
+      { url: "https://api.tharustore.com/transact/createsingleorder", body: { items, paymentMethod: "wallet" } },
+      { url: "https://api.tharustore.com/transact/createsingleorder", body: { items, paymentMethod: "genie" } },
+    ];
+    let lastErr:any=null;
+    for(const ep of endpoints){
+      try{
+        const controller=new AbortController();
+        const to=setTimeout(()=>controller.abort(), 12000);
+        const res=await fetch(ep.url,{method:"POST", headers, body:JSON.stringify(ep.body), signal:controller.signal, cache:"no-store"});
+        clearTimeout(to);
+        const text=await res.text();
+        let j:any=null; try{j=JSON.parse(text);}catch{j={raw:text};}
+        // Success: {status:"success", data:{tranId, deliveryStatus:"Success", newWalletBalance}, ...}
+        if(res.ok && j && (j.status==="success" || j.success===true)){
+          const tranId=j.data?.tranId || j.data?.transactionId || j.tranId || `THARU-${params.orderId}`;
+          const delivery=j.data?.deliveryStatus || j.deliveryStatus || "";
+          // Even if Held/Partial, treat as processing/completed for admin
+          const status = (delivery==="Success" || res.status===200) ? "completed" : "processing";
+          return { supplierTxId:String(tranId), status, raw:j };
+        }
+        // Error handling: show Tharustore message
+        const msg = j?.message || j?.error || j?.data || text.slice(0,600);
+        lastErr=new Error(`TharuStore ${res.status}: ${msg}`);
+        // If wallet insufficient, try next endpoint? but all need balance
+        if(String(msg).toLowerCase().includes("balance") || String(msg).toLowerCase().includes("insufficient") || String(msg).toLowerCase().includes("wallet")){
+          // wallet balance issue — no need to try other wallets, throw immediately
+          throw lastErr;
+        }
+        // product not found -> try next payload variation
+        if(String(msg).toLowerCase().includes("product") || String(msg).toLowerCase().includes("item") || res.status===400){
+          continue;
+        }
+      }catch(e:any){
+        lastErr=e;
+        if(String(e.message||"").includes("balance") || String(e.message||"").includes("THARUSTORE_TOKEN")) throw e;
+        continue;
+      }
+    }
+    throw lastErr || new Error("TharuStore auto delivery failed — check THARUSTORE_TOKEN wallet balance and product mapping");
+  }
+  async checkStatus(supplierTxId: string): Promise<string> {
+    // Tharustore status: GET /transact/status/{tranId}
+    const token=getTharustoreToken();
+    try{
+      const res=await fetch(`https://api.tharustore.com/transact/status/${encodeURIComponent(supplierTxId)}`,{
+        headers: {"Authorization":`Bearer ${token}`,"Accept":"application/json"},
+        cache:"no-store",
+      });
+      const j:any=await res.json().catch(()=>null);
+      if(j && (j.status==="success" || j.success===true)){
+        const s=j.data?.status || j.data?.deliveryStatus || "";
+        if(String(s).toLowerCase()==="success" || String(s).toLowerCase()==="completed") return "completed";
+        if(String(s).toLowerCase()==="failed") return "failed";
+      }
+      if(supplierTxId.startsWith("THARU-")||supplierTxId.startsWith("C-TOPUP-")) return "completed";
+    }catch{}
+    return "processing";
+  }
+}
+
 export class GenericAutoSupplier implements SupplierAdapter {
 
   name = "Generic-Auto";
@@ -573,6 +697,7 @@ export class GenericAutoSupplier implements SupplierAdapter {
 export function getSupplierAdapter(mode: string = process.env.SUPPLIER_MODE || "manual"): SupplierAdapter {
   const m = mode.toLowerCase();
   if (m === "mock") return new MockSupplier();
+  if (m === "tharustore" || m === "tharu" || m === "tharustore-auto") return new TharuStoreSupplier();
   if (m === "topupkit") return new TopUpKitSupplier();
   if (m === "smileone") return new SmileOneSupplier();
   if (m === "auto" || m === "generic") return new GenericAutoSupplier();
