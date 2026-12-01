@@ -44,16 +44,31 @@ export type BankDetails = {
 };
 
 export const BANK_DETAILS: BankDetails = {
-  bankName: "Commercial Bank",
-  accountHolder: "C TOPUP (PVT) LTD",
-  accountNumber: "8001234567",
-  branch: "Maharagama",
-  instructionsSi: "ඉහත ගිණුමට මුදල Transfer කර, රිසිට්පත Upload කරන්න. රිසිට්පත Upload කිරීමෙන් ගෙවීම ස්වයංක්‍රීයව තහවුරු නොවේ — Admin විසින් බැංකුව Verify කරයි.",
-  instructionsEn: "Transfer to the account above and upload receipt. Uploading receipt does NOT auto-confirm — admin will verify the actual bank transaction.",
+  bankName: "BOC BANK",
+  accountHolder: "D S S DILUVINDA",
+  accountNumber: "0095229259",
+  branch: "Ahangama",
+  instructionsSi: "ඉහත BOC ගිණුමට මුදල Transfer කර, රිසිට්පත Upload කරන්න. රිසිට්පත Upload කිරීමෙන් ගෙවීම ස්වයංක්‍රීයව තහවුරු නොවේ — Admin විසින් බැංකුව Verify කරයි. වැරදි UID එකට Diamonds ගියොත් ආපසු ගත නොහැක — UID දෙවරක් Check කරන්න.",
+  instructionsEn: "Transfer to the BOC account above and upload receipt. Upload does NOT auto-confirm — admin will verify the real bank transaction. Double-check UID before paying — diamonds sent to wrong UID cannot be reversed.",
 };
+
+export const BINANCE_PAY = {
+  paymentName: "Binance Pay",
+  paymentId: "1191726489",
+  labelSi: "Binance Pay ID",
+  labelEn: "Binance Pay ID",
+  instructionsSi: "Binance Pay හරහා 1191726489 ID එකට ගෙවීම කර Screenshot එක Upload කරන්න. Admin Verify කිරීමෙන් පසු Diamonds Credit වේ.",
+  instructionsEn: "Pay via Binance Pay to ID 1191726489 and upload the screenshot. Diamonds will be credited after admin verification.",
+};
+
+export const PAYMENT_METHODS = [
+  { id: "bank" as const, nameSi: "බැංකු හුවමාරුව", nameEn: "Bank Transfer", icon: "🏛️", bank: BANK_DETAILS },
+  { id: "binance" as const, nameSi: "Binance Pay", nameEn: "Binance Pay", icon: "🪙", binance: BINANCE_PAY },
+];
 
 export type OrderStatus = "PENDING_PAYMENT" | "PAYMENT_VERIFICATION" | "PAYMENT_REJECTED" | "PAID" | "PROCESSING" | "COMPLETED" | "FAILED" | "CANCELLED" | "REFUND_PENDING" | "REFUNDED";
 export type PaymentStatus = "PENDING" | "VERIFICATION" | "APPROVED" | "REJECTED";
+export type PaymentMethodType = "bank" | "binance";
 
 export type Order = {
   orderId: string;
@@ -63,6 +78,7 @@ export type Order = {
   packageName: string;
   priceLkr: number;
   totalLkr: number;
+  paymentMethod: PaymentMethodType;
   paymentStatus: PaymentStatus;
   status: OrderStatus;
   createdAt: string;

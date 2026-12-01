@@ -8,14 +8,15 @@ import { ShieldCheck, Zap, BadgeCheck, Headphones, Star, Quote, ChevronDown, Gem
 import { useState } from "react";
 
 export default function HomePage() {
-  const { t } = useLang();
+  const { t, locale } = useLang();
   const popular = PACKAGES.filter(p => p.popular).slice(0, 8);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
 
-  const faqs = [
-    { q: { si: "Free Fire Diamonds ලබා ගැනීමට Password එක අවශ්‍යද?", en: "Do I need my Garena password?" }, a: { si: "නැත. Player UID එක පමණක් ප්‍රමාණවත්. අපි කිසිවිටෙකත් ඔබේ Password එක අසන්නේ නැත.", en: "No. Only your Player UID is required. We never ask for your password." } },
+  const faqs: Array<{ q: { si: string; en: string }; a: { si: string; en: string } }> = [
+    { q: { si: "Free Fire Diamonds ලබා ගැනීමට Password එක අවශ්‍යද?", en: "Do I need my Garena password?" }, a: { si: "නැත. Player UID එක පමණක් ප්‍රමාණවත්. අපි කිසිවිටෙකත් ඔබේ Password එක අසන්නේ නැත. Tharustore වගේම UID Only!", en: "No. Only your Player UID is required. We never ask for your password — UID only like Tharustore." } },
+    { q: { si: "UID එක හරියට Verify වෙන්නේ කොහොමද?", en: "How does UID verification work?" }, a: { si: "UID එක 8-12 ඉලක්කම්, 0 න් පටන් නොගෙන, Spaces නැතුව ඇතුළත් කර Verify Button එක Click කරන්න. System එක Garena වගේ Nickname එක පෙන්වයි. වැරදි UID නම් 'Not Found' ලෙස පෙන්වයි.", en: "Enter 8-12 digits without leading 0 or spaces and click Verify. System shows nickname like Garena. Invalid UIDs show 'Not Found'." } },
+    { q: { si: "ගෙවීම් ක්‍රම මොනවාද?", en: "What payment methods?" }, a: { si: "BOC BANK — 0095229259 (Ahangama - D S S DILUVINDA) සහ Binance Pay — 1191726489. ගෙවා Screenshot/Receipt Upload කරන්න.", en: "BOC BANK — 0095229259 (Ahangama - D S S DILUVINDA) and Binance Pay — 1191726489. Upload receipt/screenshot after paying." } },
     { q: { si: "Delivery කොපමණ වේලාවක් ගතවේද?", en: "How fast is delivery?" }, a: { si: "ගෙවීම Verify වූ පසු Manual Delivery — සාමාන්‍යයෙන් විනාඩි 5-15 ඇතුළත. Auto API සම්බන්ධ වූ පසු තත්පර 2න්.", en: "After payment verification — usually 5-15 minutes. 2 seconds once auto API is connected." } },
-    { q: { si: "ගෙවීම් ක්‍රම මොනවාද?", en: "What payment methods?" }, a: { si: "දැනට Bank Transfer පමණයි. ළඟදීම PayHere, LankaQR, Card එක් වේ.", en: "Currently Bank Transfer only. PayHere, LankaQR and Cards coming soon." } },
     { q: { si: "Order එක Track කරන්නේ කෙසේද?", en: "How to track my order?" }, a: { si: "Checkout එකෙන් ලැබෙන Order ID (CTP-XXXX) එකෙන් Track Order පිටුවෙන් Track කළ හැක.", en: "Use your Order ID (CTP-XXXX) on the Track Order page." } },
   ];
 
@@ -117,7 +118,6 @@ export default function HomePage() {
         <h2 className="text-center text-xl font-black text-white mb-6">FAQ • නිතර අසන ප්‍රශ්න</h2>
         <div className="space-y-2">
           {faqs.map((f, i) => {
-            const { locale } = useLang();
             const q = locale === "si" ? f.q.si : f.q.en;
             const a = locale === "si" ? f.a.si : f.a.en;
             const open = openFaq === i;
