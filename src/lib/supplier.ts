@@ -489,13 +489,17 @@ export class TopUpKitSupplier implements SupplierAdapter {
           return { supplierTxId: d.providerReference || d.id || `TOPUPKIT-${params.orderId}`, status: d.status==="success"?"completed":"processing", raw: j };
         }
         if (d.status==="failed") {
-          throw new Error(`TopUpKit failed: ${d.failureReason || d.supplierMessage || text.slice(0,400)}`);
+          throw new Error(`TopUpKit failed: ${d.failureReason || d.supplierMessage || d.error?.message || text.slice(0,500)}`);
         }
         return { supplierTxId: d.id || `TOPUPKIT-${params.orderId}`, status:"processing", raw:j };
       }
     }
-    // error codes: insufficient_shell, player_not_found, etc.
-    throw new Error(`TopUpKit ${res.status}: ${j?.error || j?.message || text.slice(0,500)}`);
+    const errMsg = j?.error?.message || j?.error?.code || j?.error || j?.message || text.slice(0,600);
+    const errCode = j?.error?.code || "";
+    if (errCode === "NO_DEFAULT_ACCOUNT") {
+      throw new Error(`TopUpKit NO_DEFAULT_ACCOUNT: Garena SG account එක TopUpKit එකේ "Use for API orders" කරලා නැහැ. topupkit.com/en/garena එකේ SG account එක Default කරන්න. [${errMsg}]`);
+    }
+    throw new Error(`TopUpKit ${res.status} ${errCode}: ${errMsg}`);
   }
   async checkStatus(supplierTxId: string): Promise<string> {
     const apiKey = process.env.TOPUPKIT_API_KEY || "";
