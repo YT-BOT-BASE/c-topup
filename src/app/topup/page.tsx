@@ -48,7 +48,7 @@ function TopupContent(){
     if (lastVerifiedUid.current === cleaned && verified) return;
     const t = setTimeout(() => {
       handleVerify(cleaned);
-    }, 600);
+    }, 400);
     return () => clearTimeout(t);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uid, locale]);
@@ -230,34 +230,35 @@ function TopupContent(){
               <h2 className="font-bold text-white">{t.checkout.uid} <span className="text-xs font-normal text-white/50">— Real Garena Check</span></h2>
               <span className="ml-auto text-xs text-white/50 flex items-center gap-1"><Shield size={12} /> No password needed</span>
             </div>
-            <div className="flex gap-2">
-              <div className="flex-1 relative">
-                <input
-                  value={uid}
-                  onChange={e => handleUidChange(e.target.value)}
-                  onKeyDown={e => e.key==="Enter" && handleVerify()}
-                  placeholder={t.checkout.uidPlaceholder}
-                  className={`w-full rounded-xl bg-white/10 border px-4 py-3 pr-20 text-white placeholder:text-white/40 focus:outline-none focus:bg-white/15 transition ${uidError ? "border-red-500/50 focus:border-red-500" : verifying ? "border-sky-500/50 focus:border-sky-500" : verified ? (pending ? "border-amber-500/50 focus:border-amber-500" : "border-emerald-500/50 focus:border-emerald-500") : "border-white/15 focus:border-[#7c3aed]"}`}
-                  inputMode="numeric"
-                />
-                <div className="absolute right-1 top-1 bottom-1 flex gap-1">
-                  {verifying ? (
-                    <span className="px-3 flex items-center gap-1.5 text-xs font-bold text-sky-300"><span className="h-3.5 w-3.5 border-2 border-sky-300/30 border-t-sky-400 rounded-full animate-spin" /> Auto</span>
-                  ) : uid ? (
-                    <button onClick={() => handleUidChange("")} className="px-2 rounded-lg bg-white/10 hover:bg-white/20 text-white/60 hover:text-white transition" title={t.checkout.clear}>
-                      <X size={14} />
-                    </button>
-                  ) : null}
-                  <button onClick={handlePaste} className="px-3 rounded-lg bg-white/10 hover:bg-white/15 text-white/70 hover:text-white text-xs font-bold flex items-center gap-1 transition">
-                    <ClipboardPaste size={12} /> {t.checkout.paste}
+            <div className="relative">
+              <input
+                value={uid}
+                onChange={e => handleUidChange(e.target.value)}
+                onKeyDown={e => e.key==="Enter" && handleVerify()}
+                placeholder={t.checkout.uidPlaceholder}
+                className={`w-full rounded-xl bg-white/10 border px-4 py-3 pr-24 text-white placeholder:text-white/40 focus:outline-none focus:bg-white/15 transition ${uidError ? "border-red-500/50 focus:border-red-500" : verifying ? "border-sky-500/50 focus:border-sky-500" : verified ? (pending ? "border-amber-500/50 focus:border-amber-500" : "border-emerald-500/50 focus:border-emerald-500") : "border-white/15 focus:border-[#7c3aed]"}`}
+                inputMode="numeric"
+              />
+              <div className="absolute right-1 top-1 bottom-1 flex items-center gap-1">
+                {verifying ? (
+                  <span className="px-3 flex items-center gap-1.5 text-xs font-bold text-sky-300 bg-sky-500/15 border border-sky-500/20 rounded-lg"><span className="h-3.5 w-3.5 border-2 border-sky-300/30 border-t-sky-400 rounded-full animate-spin" /> {locale==="si" ? "Auto..." : "Auto..."}</span>
+                ) : verified ? (
+                  <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${pending ? "bg-amber-500 text-black" : "bg-emerald-500 text-white"}`}>{pending ? "PENDING" : "VERIFIED ✓"}</span>
+                ) : null}
+                {uid && !verifying && (
+                  <button onClick={() => handleUidChange("")} className="h-7 w-7 rounded-lg bg-white/10 hover:bg-white/20 text-white/60 hover:text-white transition flex items-center justify-center" title={t.checkout.clear}>
+                    <X size={14} />
                   </button>
-                </div>
+                )}
+                <button onClick={handlePaste} className="h-7 px-2.5 rounded-lg bg-white/10 hover:bg-white/15 text-white/70 hover:text-white text-xs font-bold flex items-center gap-1 transition">
+                  <ClipboardPaste size={12} /> {t.checkout.paste}
+                </button>
               </div>
-              <button onClick={()=>handleVerify()} disabled={verifying || (!!uidError && !isValidUid(uid))} className="rounded-xl bg-brand-gradient text-white font-bold px-6 py-3 disabled:opacity-50 shrink-0 flex items-center gap-2">
-                {verifying ? <><span className="h-4 w-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> {t.checkout.verifying}</> : t.checkout.verify}
-              </button>
             </div>
-            {verifying && <div className="mt-2 flex items-center gap-1.5 text-xs text-sky-400"><span className="h-3 w-3 border-2 border-sky-300/30 border-t-sky-400 rounded-full animate-spin" /> {locale==="si" ? "Auto verify වෙමින්..." : "Auto verifying..."}</div>}
+            <div className="mt-2 flex items-center justify-between">
+              <span className="text-[11px] text-white/40">{locale==="si" ? "ID එක type කරපු ගමන් auto check වෙනවා • Tharustore වගේ" : "Auto checks as you type • Like Tharustore"}</span>
+              {verifying && <span className="flex items-center gap-1.5 text-xs text-sky-400"><span className="h-3 w-3 border-2 border-sky-300/30 border-t-sky-400 rounded-full animate-spin" /> {locale==="si" ? "Auto verify වෙමින්..." : "Auto verifying..."}</span>}
+            </div>
             {uidError && !verified && !verifying && <div className="mt-2 flex items-center gap-1.5 text-xs text-red-400"><AlertCircle size={12} /> {uidError}</div>}
             {verifyError && !verifying && <div className="mt-2 flex items-center gap-1.5 text-xs text-red-400"><AlertCircle size={12} /> {verifyError}</div>}
             {verified && !pending && nickname && (
