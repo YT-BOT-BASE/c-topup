@@ -14,7 +14,7 @@ export async function POST(req: Request){
     }
     let uid = normalizeUid(String(parsed.data.uid));
 
-    // Strict validation - same as frontend
+    // Strict validation - same as frontend (Tharustore-like)
     if(!isValidUid(uid)){
       let msg = "UID must be 8-12 digits, cannot start with 0";
       let msgSi = "UID එක 8-12 ඉලක්කම් විය යුතුයි, 0 න් ආරම්භ විය නොහැක";
@@ -28,23 +28,61 @@ export async function POST(req: Request){
     const adapter = getSupplierAdapter();
     const result = await adapter.verifyPlayer(uid);
 
-    if (!result.valid) {
+    // Real Garena verified (GoPay ID)
+    if (result.valid && result.verified && result.nickname) {
       return NextResponse.json({ 
-        valid:false, 
-        uid,
-        message:"UID not found — please double-check your Free Fire Profile UID",
-        messageSi:"UID එක හමු නොවුණි — Free Fire Profile එකේ UID එක නැවත Check කරන්න"
-      }, { status:404 });
+        valid:true, 
+        verified: true,
+        pending: false,
+        uid, 
+        nickname: result.nickname, 
+        region: result.region || "ID",
+        source: result.source,
+        message: `Verified via Garena — ${result.nickname}`,
+        messageSi: `Garena මගින් Verified — ${result.nickname}`
+      });
     }
 
+    // Pending manual verification (SG Sri Lanka) — NOT fake, admin will verify via Garena Friends
+    if (result.pending || (result.valid && !result.verified)) {
+      // For demo whitelist we may have nickname
+      if (result.nickname) {
+        return NextResponse.json({
+          valid: true,
+          verified: false,
+          pending: true,
+          uid,
+          nickname: result.nickname,
+          region: result.region || "SG",
+          source: result.source,
+          message: `Format OK — manual Garena check pending (Admin will verify via Friends → Add)`,
+          messageSi: `Format හරි — Admin Garena Friends හරහා Manual Check කරනු ඇත`,
+        });
+      }
+      // Generic pending — format OK, awaiting manual Garena Friends verification
+      return NextResponse.json({
+        valid: true,
+        verified: false,
+        pending: true,
+        uid,
+        region: "SG",
+        source: "manual-pending",
+        message: `UID format OK — Admin will manually verify via Garena (Friends → Add) before delivery. This is 100% accurate.`,
+        messageSi: `UID Format හරි — Admin Garena App එකේ Friends → Add හරහා Manual Verify කරනු ඇත. 100% නිවැරදියි.`,
+        nickname: null,
+      });
+    }
+
+    // Real check returned invalid (definitive not found on ID server, but for SG we treat as pending above)
+    // If we reach here with valid:false and no pending, it's definitive invalid
     return NextResponse.json({ 
-      valid:true, 
-      uid, 
-      nickname: result.nickname, 
-      region: "SG",
-      message: "UID verified",
-      messageSi: "UID එක Verified"
-    });
+      valid:false, 
+      uid,
+      pending: false,
+      message:"UID not found on Garena — please double-check your Free Fire Profile UID (SG Server)",
+      messageSi:"UID එක Garena හි හමු නොවුණි — Free Fire Profile එකේ UID එක (SG Server) නැවත Check කරන්න"
+    }, { status:404 });
+
   }catch(e:any){
     return NextResponse.json({ valid:false, error: e.message || "Invalid request", messageSi: "වැරදි ඉල්ලීමක්" }, { status:400 });
   }

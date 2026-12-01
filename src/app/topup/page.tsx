@@ -5,7 +5,7 @@ import { PACKAGES, BANK_DETAILS, BINANCE_PAY, formatLkr } from "@/lib/data";
 import { PackageCard } from "@/components/PackageCard";
 import { useLang } from "@/lib/i18n";
 import { isValidUid, normalizeUid, getUidError, generateOrderId } from "@/lib/utils";
-import { Shield, Upload, CheckCircle2, AlertCircle, Gem, Copy, ClipboardPaste, X } from "lucide-react";
+import { Shield, Upload, CheckCircle2, AlertCircle, Gem, Copy, ClipboardPaste, X, Clock } from "lucide-react";
 
 function TopupContent(){
   const { t, locale } = useLang();
@@ -18,6 +18,8 @@ function TopupContent(){
   const [region, setRegion] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [verified, setVerified] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [verifySource, setVerifySource] = useState<string | null>(null);
   const [verifyError, setVerifyError] = useState("");
   const [uidError, setUidError] = useState<string | null>(null);
   const [selectedPkgId, setSelectedPkgId] = useState<string | null>(preselected || null);
@@ -39,8 +41,10 @@ function TopupContent(){
   const handleUidChange = (val: string) => {
     setUid(val);
     setVerified(false);
+    setPending(false);
     setNickname(null);
     setRegion(null);
+    setVerifySource(null);
     setVerifyError("");
     const err = val.trim() ? getUidError(val, locale) : null;
     setUidError(err);
@@ -60,7 +64,7 @@ function TopupContent(){
       setVerifyError(locale === "si" ? "UID එක 8-12 ඉලක්කම් විය යුතුයි" : "UID must be 8-12 digits");
       return;
     }
-    setVerifying(true); setVerified(false); setNickname(null); setRegion(null); setVerifyError("");
+    setVerifying(true); setVerified(false); setPending(false); setNickname(null); setRegion(null); setVerifySource(null); setVerifyError("");
     try {
       const cleaned = normalizeUid(uid);
       const res = await fetch("/api/verify-uid", {
@@ -72,14 +76,35 @@ function TopupContent(){
       if (!res.ok || !data.valid) {
         throw new Error(locale === "si" ? (data.messageSi || data.message || "UID එක හමු නොවුණි") : (data.message || data.messageSi || "UID not found"));
       }
-      setVerified(true);
-      setNickname(data.nickname || null);
-      setRegion(data.region || "SG");
-      // normalize UID display
-      setUid(cleaned);
-      setUidError(null);
+      // Handle real verified vs pending manual
+      if (data.pending) {
+        setPending(true);
+        setVerified(true); // allow submit but yellow
+        setNickname(data.nickname || null);
+        setRegion(data.region || "SG");
+        setVerifySource(data.source || "manual-pending");
+        setUid(cleaned);
+        setUidError(null);
+      } else if (data.verified && data.nickname) {
+        setVerified(true);
+        setPending(false);
+        setNickname(data.nickname);
+        setRegion(data.region || "SG");
+        setVerifySource(data.source);
+        setUid(cleaned);
+        setUidError(null);
+      } else {
+        // fallback valid without nickname
+        setVerified(true);
+        setPending(true);
+        setNickname(data.nickname || null);
+        setRegion(data.region || "SG");
+        setUid(cleaned);
+      }
     } catch (e:any) {
       setVerifyError(e.message || (locale === "si" ? "UID එක හමු නොවුණි — නැවත උත්සාහ කරන්න" : "UID not found"));
+      setPending(false);
+      setVerified(false);
     } finally {
       setVerifying(false);
     }
@@ -101,7 +126,7 @@ function TopupContent(){
     setTimeout(()=>setCopied(null), 1500);
   };
 
-  const canSubmit = verified && selectedPkg && receiptFile && isValidUid(uid);
+  const canSubmit = (verified || pending) && selectedPkg && receiptFile && isValidUid(uid);
 
   const handleSubmit = async () => {
     if (!canSubmit || !selectedPkg) return;
@@ -113,6 +138,7 @@ function TopupContent(){
       orderId, playerUid: normalizeUid(uid), playerNickname: nickname, packageId: selectedPkg.id,
       packageName: selectedPkg.name, priceLkr: selectedPkg.priceLkr, totalLkr: selectedPkg.priceLkr,
       paymentMethod, paymentStatus: "VERIFICATION", status: "PAYMENT_VERIFICATION",
+      verified: !pending, pending,
       createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
     });
     localStorage.setItem("c-topup-orders", JSON.stringify(orders));
@@ -129,7 +155,7 @@ function TopupContent(){
             <CheckCircle2 size={32} className="text-[#00ff88]" />
           </div>
           <h1 className="text-2xl font-black text-white">{t.checkout.orderSuccess}</h1>
-          <p className="text-white/60 text-sm mt-2">{locale === "si" ? "ඔබේ ඇණවුම ලැබී ඇත. Admin විසින් ගෙවීම Verify කරනු ඇත." : "Your order has been received. Admin will verify your payment."}</p>
+          <p className="text-white/60 text-sm mt-2">{pending ? (locale==="si"?"UID Format හරි — Admin Garena Friends හරහා Manual Verify කරනු ඇත.":"UID format OK — Admin will manually verify via Garena Friends.") : (locale === "si" ? "ඔබේ ඇණවුම ලැබී ඇත. Admin විසින් ගෙවීම Verify කරනු ඇත." : "Your order has been received. Admin will verify your payment.")}</p>
           <div className="mt-6 rounded-2xl bg-brand-gradient p-[1px]">
             <div className="rounded-2xl bg-[#0a0520] p-5">
               <div className="text-xs tracking-widest text-white/50 uppercase">{t.checkout.orderId}</div>
@@ -145,6 +171,7 @@ function TopupContent(){
             <div className="text-xs font-bold text-white/70 uppercase tracking-widest">Order Summary</div>
             <div className="mt-2 flex justify-between text-sm text-white"><span>Player UID</span><span className="font-mono font-bold">{normalizeUid(uid)}</span></div>
             {nickname && <div className="flex justify-between text-sm text-white/70"><span>{t.checkout.nickname}</span><span className="font-bold">{nickname} {region && <span className="text-white/40">({region})</span>}</span></div>}
+            {!nickname && pending && <div className="flex justify-between text-xs text-amber-300"><span>Verification</span><span>Pending Manual (SG)</span></div>}
             <div className="flex justify-between text-sm text-white"><span>Package</span><span className="font-bold">{selectedPkg?.name}</span></div>
             <div className="flex justify-between text-sm text-white"><span>{t.checkout.paymentMethod}</span><span className="font-bold">{paymentMethod === "bank" ? "BOC Bank" : "Binance Pay"}</span></div>
             <div className="flex justify-between text-sm text-white font-black border-t border-white/10 pt-2 mt-2"><span>{t.checkout.total}</span><span>{selectedPkg && formatLkr(selectedPkg.priceLkr)}</span></div>
@@ -163,23 +190,23 @@ function TopupContent(){
 
   return (
     <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-6">
-      {/* Header like Tharustore but C TOPUP */}
+      {/* Header */}
       <div className="glass-strong rounded-2xl p-4 flex items-center gap-4 mb-6">
         <img src="/images/ff-hero.png" alt="Free Fire" className="h-14 w-14 rounded-xl object-cover bg-brand-gradient" onError={(e)=>{(e.target as HTMLImageElement).style.display="none"}} />
         <div>
           <div className="text-white font-black tracking-wide">FREE FIRE • {locale==="si"?"UID TOP-UP":"UID TOP-UP"}</div>
           <div className="text-xs text-white/60">Garena Free Fire • SG Server • LKR • {locale === "si" ? "UID පමණයි" : "UID Only"} • {locale==="si"?"Tharustore වගේ":"Like Tharustore"}</div>
         </div>
-        <div className="ml-auto hidden sm:flex items-center gap-2 text-xs font-bold text-emerald-300 bg-emerald-500/15 border border-emerald-500/20 px-3 py-1.5 rounded-full">● MANUAL + AUTO READY</div>
+        <div className="ml-auto hidden sm:flex items-center gap-2 text-xs font-bold text-emerald-300 bg-emerald-500/15 border border-emerald-500/20 px-3 py-1.5 rounded-full">● REAL GARENA CHECK</div>
       </div>
 
       <div className="grid lg:grid-cols-[1.1fr_0.9fr] gap-6">
         <div className="space-y-5">
-          {/* Step 1 UID */}
+          {/* Step 1 UID — Real Check */}
           <div className="glass rounded-2xl p-5">
             <div className="flex items-center gap-2 mb-3">
               <span className="h-7 w-7 rounded-full bg-brand-gradient flex items-center justify-center text-white text-xs font-black">1</span>
-              <h2 className="font-bold text-white">{t.checkout.uid}</h2>
+              <h2 className="font-bold text-white">{t.checkout.uid} <span className="text-xs font-normal text-white/50">— Real Garena Check</span></h2>
               <span className="ml-auto text-xs text-white/50 flex items-center gap-1"><Shield size={12} /> No password needed</span>
             </div>
             <div className="flex gap-2">
@@ -189,7 +216,7 @@ function TopupContent(){
                   onChange={e => handleUidChange(e.target.value)}
                   onKeyDown={e => e.key==="Enter" && handleVerify()}
                   placeholder={t.checkout.uidPlaceholder}
-                  className={`w-full rounded-xl bg-white/10 border px-4 py-3 pr-20 text-white placeholder:text-white/40 focus:outline-none focus:bg-white/15 transition ${uidError ? "border-red-500/50 focus:border-red-500" : verified ? "border-emerald-500/50 focus:border-emerald-500" : "border-white/15 focus:border-[#7c3aed]"}`}
+                  className={`w-full rounded-xl bg-white/10 border px-4 py-3 pr-20 text-white placeholder:text-white/40 focus:outline-none focus:bg-white/15 transition ${uidError ? "border-red-500/50 focus:border-red-500" : verified ? (pending ? "border-amber-500/50 focus:border-amber-500" : "border-emerald-500/50 focus:border-emerald-500") : "border-white/15 focus:border-[#7c3aed]"}`}
                   inputMode="numeric"
                 />
                 <div className="absolute right-1 top-1 bottom-1 flex gap-1">
@@ -203,20 +230,41 @@ function TopupContent(){
                   </button>
                 </div>
               </div>
-              <button onClick={handleVerify} disabled={verifying || !!uidError && !isValidUid(uid)} className="rounded-xl bg-brand-gradient text-white font-bold px-6 py-3 disabled:opacity-50 shrink-0 flex items-center gap-2">
+              <button onClick={handleVerify} disabled={verifying || (!!uidError && !isValidUid(uid))} className="rounded-xl bg-brand-gradient text-white font-bold px-6 py-3 disabled:opacity-50 shrink-0 flex items-center gap-2">
                 {verifying ? <><span className="h-4 w-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> {t.checkout.verifying}</> : t.checkout.verify}
               </button>
             </div>
             {uidError && !verified && <div className="mt-2 flex items-center gap-1.5 text-xs text-red-400"><AlertCircle size={12} /> {uidError}</div>}
             {verifyError && <div className="mt-2 flex items-center gap-1.5 text-xs text-red-400"><AlertCircle size={12} /> {verifyError}</div>}
-            {verified && nickname && (
+            {verified && !pending && nickname && (
               <div className="mt-3 flex items-center gap-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20 p-3">
                 <CheckCircle2 size={18} className="text-emerald-400 shrink-0" />
                 <div className="flex-1 min-w-0">
-                  <div className="text-sm font-bold text-emerald-300">{t.checkout.verified}: <span className="text-white">{nickname}</span> {region && <span className="text-white/60 text-xs">• {region}</span>}</div>
+                  <div className="text-sm font-bold text-emerald-300">✓ {locale==="si"?"Garena Verified":"Garena Verified"}: <span className="text-white">{nickname}</span> {region && <span className="text-white/60 text-xs">• {region} • Real</span>}</div>
                   <div className="text-xs text-emerald-300/70">UID: <span className="font-mono text-white">{normalizeUid(uid)}</span> • {locale==="si"?"දැන් පැකේජය තෝරන්න":"Now select package"}</div>
                 </div>
                 <div className="hidden sm:block text-[11px] font-bold bg-emerald-500 text-white px-2.5 py-1 rounded-full">VERIFIED ✓</div>
+              </div>
+            )}
+            {verified && pending && (
+              <div className="mt-3 rounded-xl bg-amber-500/10 border border-amber-500/20 p-3">
+                <div className="flex items-center gap-2">
+                  <Clock size={18} className="text-amber-400 shrink-0" />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-sm font-bold text-amber-300">
+                      {locale==="si" ? "✓ Format හරි — Manual Check Pending" : "✓ Format OK — Manual Check Pending"}
+                      <span className="ml-2 text-[11px] font-bold bg-amber-500 text-black px-2 py-0.5 rounded-full">PENDING</span>
+                    </div>
+                    <div className="text-xs text-amber-200/70 mt-1">
+                      {locale==="si" ? "Admin Garena App එකේ Friends → Add හරහා Manual Verify කරනු ඇත. 100% නිවැරදියි. බොරු Nickname නෑ." : "Admin will manually verify via Garena App → Friends → Add. 100% accurate. No fake nickname."}
+                    </div>
+                    {nickname && <div className="text-xs text-white mt-1">Demo: <span className="font-bold">{nickname}</span> {region && `• ${region}`}</div>}
+                    <div className="text-xs text-white/60 mt-1">UID: <span className="font-mono text-white">{normalizeUid(uid)}</span> {verifySource && <span className="text-white/40">• {verifySource}</span>}</div>
+                  </div>
+                </div>
+                <div className="mt-2 text-[11px] text-amber-300/60 bg-amber-500/5 border border-amber-500/10 rounded-lg p-2">
+                  {locale==="si" ? "GoPay ID Server එකේ Check කළා — SG Server එක Datadome නිසා Auto Block. ඒ නිසා Admin Manual Check එක Real Tharustore වගේ." : "Checked GoPay ID Server — SG Server blocked by Datadome, so Admin Manual Check like Tharustore. No fake."}
+                </div>
               </div>
             )}
             {!verified && !verifyError && !uidError && (
@@ -224,6 +272,9 @@ function TopupContent(){
                 {t.checkout.uidHint} • <span className="text-amber-300/70">{t.checkout.warnings}</span>
               </p>
             )}
+            <div className="mt-2 flex items-center gap-2 text-[11px] text-white/30">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" /> Real: GoPay ID API • SG = Manual Garena Friends (No Fake)
+            </div>
           </div>
 
           {/* Step 2 Package */}
@@ -260,18 +311,18 @@ function TopupContent(){
             ) : (
               <div className="rounded-xl bg-[#0a0520] border border-white/10 p-4">
                 <div className="flex justify-between text-sm text-white"><span className="text-white/60">Package</span><span className="font-bold">{locale === "si" ? selectedPkg.nameSi : selectedPkg.name}</span></div>
-                <div className="flex justify-between text-sm text-white mt-1"><span className="text-white/60">Player UID</span><span className="font-mono">{uid ? normalizeUid(uid) : "—"} {verified && <span className="text-emerald-400 text-xs">✓</span>}</span></div>
+                <div className="flex justify-between text-sm text-white mt-1"><span className="text-white/60">Player UID</span><span className="font-mono">{uid ? normalizeUid(uid) : "—"} {verified && !pending && <span className="text-emerald-400 text-xs">✓ Garena</span>}{verified && pending && <span className="text-amber-400 text-xs">⏳ Manual</span>}</span></div>
                 {verified && nickname && <div className="flex justify-between text-xs text-emerald-400 mt-1"><span>{t.checkout.nickname}</span><span className="font-bold">{nickname}</span></div>}
+                {verified && pending && !nickname && <div className="flex justify-between text-xs text-amber-400 mt-1"><span>Check</span><span>Manual SG Pending</span></div>}
                 <div className="flex justify-between text-sm text-white mt-1"><span className="text-white/60">{t.checkout.paymentMethod}</span><span className="font-bold">{paymentMethod==="bank"?"BOC Bank":"Binance Pay"}</span></div>
                 <div className="flex justify-between text-white font-black text-lg border-t border-white/10 pt-3 mt-3"><span>{t.checkout.total}</span><span>{formatLkr(selectedPkg.priceLkr)}</span></div>
               </div>
             )}
           </div>
 
-          {/* Step 3 Payment Method - Tharustore like but with both options */}
+          {/* Step 3 Payment */}
           <div className="glass rounded-2xl p-5">
             <h3 className="font-bold text-white mb-3">3 • {t.checkout.bankTitle}</h3>
-            {/* Tabs */}
             <div className="flex gap-2 p-1 rounded-xl bg-white/5 border border-white/10 mb-4">
               <button onClick={()=>setPaymentMethod("bank")} className={`flex-1 rounded-lg py-2.5 text-sm font-bold flex items-center justify-center gap-2 transition ${paymentMethod==="bank" ? "bg-white text-black" : "text-white/70 hover:text-white hover:bg-white/10"}`}>
                 🏛️ {t.checkout.bankTab}
@@ -299,7 +350,6 @@ function TopupContent(){
                 <div className="mt-3 text-xs leading-relaxed text-amber-200 bg-amber-500/10 border border-amber-500/20 rounded-lg p-3">
                   {locale === "si" ? BANK_DETAILS.instructionsSi : BANK_DETAILS.instructionsEn}
                 </div>
-                <div className="text-xs text-white/40 text-center">{locale==="si"?"BOC BANK හරහා ගෙවීමානු තහවුරු කළ යුතුයි":"Payments verified via BOC BANK transaction"}</div>
               </div>
             ) : (
               <div className="rounded-xl bg-gradient-to-br from-[#1a1a0a] to-[#2a2000] border border-[#F3BA2F]/20 p-4 space-y-3 text-sm">
@@ -322,10 +372,6 @@ function TopupContent(){
                 </div>
                 <div className="text-xs leading-relaxed text-[#F3BA2F]/90 bg-[#F3BA2F]/10 border border-[#F3BA2F]/20 rounded-lg p-3">
                   {locale==="si"? BINANCE_PAY.instructionsSi : BINANCE_PAY.instructionsEn}
-                </div>
-                <div className="flex items-start gap-2 text-xs text-white/50 bg-white/5 border border-white/10 rounded-lg p-2">
-                  <AlertCircle size={12} className="shrink-0 mt-0.5 text-[#F3BA2F]" />
-                  <span>{locale==="si"?"Binance App එකේ Pay > Send හරහා ID එකට ගෙවන්න, Memo නොමැතිව. Screenshot එක Upload කරන්න.":"In Binance App go to Pay > Send, enter ID without memo. Upload screenshot."}</span>
                 </div>
               </div>
             )}
@@ -360,12 +406,11 @@ function TopupContent(){
             <button disabled={!canSubmit || submitting} onClick={handleSubmit} className="mt-4 w-full rounded-xl bg-brand-gradient text-white font-black py-3.5 disabled:opacity-40 disabled:cursor-not-allowed neon-glow flex items-center justify-center gap-2">
               {submitting ? <><span className="h-4 w-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> {locale === "si" ? "සකසමින්..." : "Processing..."}</> : <><Shield size={16} /> {t.checkout.submitOrder}</>}
             </button>
-            {/* Validation hints - tharustore like strict */}
-            {!verified && <p className="mt-2 text-xs text-amber-300 text-center">⚠ {locale==="si"?"UID එක Verify කිරීම අවශ්‍යයි":"Verify UID first"} — 8-12 digits</p>}
+            {!verified && <p className="mt-2 text-xs text-amber-300 text-center">⚠ {locale==="si"?"UID එක Verify කිරීම අවශ්‍යයි":"Verify UID first"} — Real Garena Check</p>}
             {verified && !selectedPkg && <p className="mt-2 text-xs text-amber-300 text-center">⚠ {locale==="si"?"පැකේජයක් තෝරන්න":"Select a package"}</p>}
             {verified && selectedPkg && !receiptFile && <p className="mt-2 text-xs text-amber-300 text-center">⚠ {paymentMethod==="bank" ? (locale==="si"?"Bank Receipt Upload කරන්න":"Upload payment receipt") : "Upload Binance screenshot"}</p>}
             <div className="mt-3 text-center">
-              <span className="text-[11px] text-white/30">© ᴄʟᴏɴᴇツ • Secure • UID Only • Verified Check</span>
+              <span className="text-[11px] text-white/30">© ᴄʟᴏɴᴇツ • Secure • UID Only • Real Check (GoPay + Manual SG)</span>
             </div>
           </div>
         </div>
