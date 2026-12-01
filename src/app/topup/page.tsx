@@ -1,5 +1,5 @@
 "use client";
-import { useState, Suspense, useEffect } from "react";
+import { useState, Suspense, useEffect, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import { PACKAGES, BANK_DETAILS, BINANCE_PAY, formatLkr } from "@/lib/data";
 import { PackageCard } from "@/components/PackageCard";
@@ -30,16 +30,34 @@ function TopupContent(){
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState<{ orderId: string } | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  const lastVerifiedUid = useRef<string>("");
 
   useEffect(() => {
     if (preselected) setSelectedPkgId(preselected);
     if (filterParam) setFilter(filterParam);
   }, [preselected, filterParam]);
 
+  // Auto-verify as soon as user types/pastes a valid UID (Tharustore-like)
+  useEffect(() => {
+    const cleaned = normalizeUid(uid);
+    if (!cleaned) return;
+    if (cleaned.length < 8) return;
+    if (getUidError(uid, locale)) return;
+    if (!isValidUid(cleaned)) return;
+    if (verifying) return;
+    if (lastVerifiedUid.current === cleaned && verified) return;
+    const t = setTimeout(() => {
+      handleVerify(cleaned);
+    }, 600);
+    return () => clearTimeout(t);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [uid, locale]);
+
   const selectedPkg = PACKAGES.find(p => p.id === selectedPkgId) || null;
 
   const handleUidChange = (val: string) => {
     setUid(val);
+    lastVerifiedUid.current = "";
     setVerified(false);
     setPending(false);
     setNickname(null);
@@ -57,16 +75,17 @@ function TopupContent(){
     } catch {}
   };
 
-  const handleVerify = async () => {
-    const err = getUidError(uid, locale);
+  const handleVerify = async (overrideUid?: string) => {
+    const raw = typeof overrideUid === "string" ? overrideUid : uid;
+    const err = getUidError(raw, locale);
     if (err) { setUidError(err); setVerifyError(err); return; }
-    if (!isValidUid(uid)) {
+    if (!isValidUid(raw)) {
       setVerifyError(locale === "si" ? "UID එක 8-12 ඉලක්කම් විය යුතුයි" : "UID must be 8-12 digits");
       return;
     }
     setVerifying(true); setVerified(false); setPending(false); setNickname(null); setRegion(null); setVerifySource(null); setVerifyError("");
     try {
-      const cleaned = normalizeUid(uid);
+      const cleaned = normalizeUid(raw);
       const res = await fetch("/api/verify-uid", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -101,10 +120,12 @@ function TopupContent(){
         setRegion(data.region || "SG");
         setUid(cleaned);
       }
+      lastVerifiedUid.current = cleaned;
     } catch (e:any) {
       setVerifyError(e.message || (locale === "si" ? "UID එක හමු නොවුණි — නැවත උත්සාහ කරන්න" : "UID not found"));
       setPending(false);
       setVerified(false);
+      lastVerifiedUid.current = "";
     } finally {
       setVerifying(false);
     }
@@ -216,26 +237,29 @@ function TopupContent(){
                   onChange={e => handleUidChange(e.target.value)}
                   onKeyDown={e => e.key==="Enter" && handleVerify()}
                   placeholder={t.checkout.uidPlaceholder}
-                  className={`w-full rounded-xl bg-white/10 border px-4 py-3 pr-20 text-white placeholder:text-white/40 focus:outline-none focus:bg-white/15 transition ${uidError ? "border-red-500/50 focus:border-red-500" : verified ? (pending ? "border-amber-500/50 focus:border-amber-500" : "border-emerald-500/50 focus:border-emerald-500") : "border-white/15 focus:border-[#7c3aed]"}`}
+                  className={`w-full rounded-xl bg-white/10 border px-4 py-3 pr-20 text-white placeholder:text-white/40 focus:outline-none focus:bg-white/15 transition ${uidError ? "border-red-500/50 focus:border-red-500" : verifying ? "border-sky-500/50 focus:border-sky-500" : verified ? (pending ? "border-amber-500/50 focus:border-amber-500" : "border-emerald-500/50 focus:border-emerald-500") : "border-white/15 focus:border-[#7c3aed]"}`}
                   inputMode="numeric"
                 />
                 <div className="absolute right-1 top-1 bottom-1 flex gap-1">
-                  {uid && (
+                  {verifying ? (
+                    <span className="px-3 flex items-center gap-1.5 text-xs font-bold text-sky-300"><span className="h-3.5 w-3.5 border-2 border-sky-300/30 border-t-sky-400 rounded-full animate-spin" /> Auto</span>
+                  ) : uid ? (
                     <button onClick={() => handleUidChange("")} className="px-2 rounded-lg bg-white/10 hover:bg-white/20 text-white/60 hover:text-white transition" title={t.checkout.clear}>
                       <X size={14} />
                     </button>
-                  )}
+                  ) : null}
                   <button onClick={handlePaste} className="px-3 rounded-lg bg-white/10 hover:bg-white/15 text-white/70 hover:text-white text-xs font-bold flex items-center gap-1 transition">
                     <ClipboardPaste size={12} /> {t.checkout.paste}
                   </button>
                 </div>
               </div>
-              <button onClick={handleVerify} disabled={verifying || (!!uidError && !isValidUid(uid))} className="rounded-xl bg-brand-gradient text-white font-bold px-6 py-3 disabled:opacity-50 shrink-0 flex items-center gap-2">
+              <button onClick={()=>handleVerify()} disabled={verifying || (!!uidError && !isValidUid(uid))} className="rounded-xl bg-brand-gradient text-white font-bold px-6 py-3 disabled:opacity-50 shrink-0 flex items-center gap-2">
                 {verifying ? <><span className="h-4 w-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> {t.checkout.verifying}</> : t.checkout.verify}
               </button>
             </div>
-            {uidError && !verified && <div className="mt-2 flex items-center gap-1.5 text-xs text-red-400"><AlertCircle size={12} /> {uidError}</div>}
-            {verifyError && <div className="mt-2 flex items-center gap-1.5 text-xs text-red-400"><AlertCircle size={12} /> {verifyError}</div>}
+            {verifying && <div className="mt-2 flex items-center gap-1.5 text-xs text-sky-400"><span className="h-3 w-3 border-2 border-sky-300/30 border-t-sky-400 rounded-full animate-spin" /> {locale==="si" ? "Auto verify වෙමින්..." : "Auto verifying..."}</div>}
+            {uidError && !verified && !verifying && <div className="mt-2 flex items-center gap-1.5 text-xs text-red-400"><AlertCircle size={12} /> {uidError}</div>}
+            {verifyError && !verifying && <div className="mt-2 flex items-center gap-1.5 text-xs text-red-400"><AlertCircle size={12} /> {verifyError}</div>}
             {verified && !pending && nickname && (
               <div className="mt-3 flex items-center gap-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20 p-3">
                 <CheckCircle2 size={18} className="text-emerald-400 shrink-0" />
