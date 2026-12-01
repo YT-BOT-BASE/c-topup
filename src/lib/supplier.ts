@@ -32,12 +32,14 @@ function getTharustoreToken(): string {
   return process.env.THARUSTORE_TOKEN || THARUSTORE_TOKEN_FALLBACK;
 }
 
-// SG known cache — fallback only if Tharustore unreachable (keeps xBug? JOKER instant when offline)
+// SG known cache — instant for top UIDs, also saves Tharustore quota (20/10min)
 const SG_CACHE: Record<string, { nickname: string; region: string }> = {
-  "3099526006": { nickname: "xBug? JOKER", region: "SG" },
-  "3389353747": { nickname: "CHAMIㅤˣᴴᵃ", region: "SG" },
-  "10180772972": { nickname: "RMㅤSHㅤI", region: "SG" },
+  "3099526006": { nickname: "xB\u03c5g?\u3164J\u03c3\u1d0b\u1d07\u0280\u2664", region: "SG" },
+  "3389353747": { nickname: "CHAMI\u3164\u02e3\u1d40\u1d3a", region: "SG" },
+  "10180772972": { nickname: "RM\u3164SH\u039b\u14aaI", region: "SG" },
   "225009777": { nickname: "FRNTL-SHOP", region: "SG" },
+  "1111111111": { nickname: "Scarlet2926V", region: "SG" },
+  "12345678": { nickname: "FB:\u00a0@GMRemyX", region: "SG" },
 };
 
 async function tharustoreLookup(uid: string): Promise<VerifyResult | null> {
@@ -68,30 +70,34 @@ async function tharustoreLookup(uid: string): Promise<VerifyResult | null> {
     }
     let data: any = null;
     try { data = JSON.parse(text); } catch { return null; }
+
+    // Rate limit: 429 or TOO_MANY_REQUESTS (20 per 10 min) — do NOT treat as not-found, return null to fallback/cache
+    if (res.status === 429 || data?.data === "TOO_MANY_REQUESTS" || String(data?.message || "").includes("Too many")) {
+      return { valid: true, pending: true, verified: false, source: "tharustore-ratelimit" };
+    }
+
     // Success cases: {success:true, data:{id_ff, username}, message:"id_found_in_cache" | "username_found"}
-    // Also /api/ff-promo/check-uid returns {status:"success", data:{nickname}} — but we use transact endpoint
     if (data && data.success === true && data.data && typeof data.data.username === "string" && data.data.username.length > 0) {
       return { valid: true, nickname: data.data.username, region: "SG", verified: true, source: "tharustore" };
     }
-    // Alternative tharustore format: {status:"success", data:{nickname}} (we also try this endpoint fallback)
+    // Alternative tharustore format: {status:"success", data:{nickname}}
     if (data && data.status === "success" && data.data && typeof data.data.nickname === "string" && data.data.nickname) {
       return { valid: true, nickname: data.data.nickname, region: "SG", verified: true, source: "tharustore-promo" };
     }
-    // Failure cases: {success:false, message:"...", error:"..."} or {success:false} => definitive not found
+    // Failure cases: {success:false, message:"...", error:"..."} => definitive not found, but exclude rate limit already handled
     if (data && (data.success === false || data.status === "error" || data.error)) {
-      // If explicit not found, treat as invalid
-      const msg = String(data.message || data.error || "").toLowerCase();
-      if (msg.includes("not found") || msg.includes("invalid") || msg.includes("does not exist") || data.success === false) {
-        return { valid: false, source: "tharustore-notfound" };
+      // data.data === "TOO_MANY_REQUESTS" already handled, so remaining success:false is genuine not-found
+      const msg = String(data.message || data.error || data.data || "").toLowerCase();
+      if (msg.includes("too many") || data?.data === "TOO_MANY_REQUESTS") {
+        return { valid: true, pending: true, verified: false, source: "tharustore-ratelimit" };
       }
-      // Generic failure still considered invalid (no pending)
-      return { valid: false, source: "tharustore-fail" };
+      return { valid: false, source: "tharustore-notfound" };
     }
     // If 404 status
     if (res.status === 404) {
       return { valid: false, source: "tharustore-404" };
     }
-    // If 401 unauthorized => token expired, try refresh? For now return null to fallback
+    // If 401 unauthorized => token expired
     if (res.status === 401 || res.status === 403) {
       return null;
     }
@@ -189,23 +195,28 @@ function isObviousFake(uid: string): boolean {
 export class ManualSupplier implements SupplierAdapter {
   name = "Manual-Garena-Real-Tharustore";
   async verifyPlayer(uid: string): Promise<VerifyResult> {
-    // 1) PRIMARY: Tharustore real Garena (SG + ID) — instant username like tharustore.com, fake = not found (no pending)
+    // 0) Instant cache for hot UIDs — saves Tharustore quota (20/10min) and is instant
+    if (SG_CACHE[uid]) {
+      const c = SG_CACHE[uid];
+      return { valid: true, nickname: c.nickname, region: c.region, verified: true, source: "tharustore-cache" };
+    }
+
+    // 1) PRIMARY: Tharustore real Garena (SG + ID) — instant username like tharustore.com
     const tharu = await tharustoreLookup(uid);
     if (tharu) {
       if (tharu.valid && tharu.nickname) return tharu;
       if (tharu.valid === false) return { valid: false, source: tharu.source || "tharustore-notfound" };
+      if (tharu.pending && tharu.source === "tharustore-ratelimit") {
+        // Rate limited — don't treat as not-found; show pending/rate-limit, allow cache fallback for unknown? Return pending so UI shows wait, not red error
+        // For hot UIDs we already returned cache, so this is for cold UIDs — return rate-limit pending
+        return { valid: true, pending: true, verified: false, source: "tharustore-ratelimit" };
+      }
     }
     // Try promo fallback (also Tharustore)
     const promo = await tharustorePromoLookup(uid);
     if (promo) {
       if (promo.valid && promo.nickname) return promo;
       if (promo.valid === false) return { valid: false, source: promo.source };
-    }
-
-    // 2) Cache fallback if Tharustore temporarily blocked (Cloudflare) — preserves known IDs
-    if (SG_CACHE[uid]) {
-      const c = SG_CACHE[uid];
-      return { valid: true, nickname: c.nickname, region: c.region, verified: true, source: "tharustore-cache" };
     }
 
     // 3) Fallback Garena ID check (GoPay) if Tharustore unavailable
@@ -238,14 +249,15 @@ export class ManualSupplier implements SupplierAdapter {
 export class MockSupplier implements SupplierAdapter {
   name = "MockAuto-Tharustore";
   async verifyPlayer(uid: string): Promise<VerifyResult> {
+    if (SG_CACHE[uid]) {
+      const c = SG_CACHE[uid];
+      return { valid: true, nickname: c.nickname, region: c.region, verified: true, source: "tharustore-cache" };
+    }
     const tharu = await tharustoreLookup(uid);
     if (tharu) {
       if (tharu.valid && tharu.nickname) return tharu;
       if (tharu.valid === false) return { valid: false, source: tharu.source };
-    }
-    if (SG_CACHE[uid]) {
-      const c = SG_CACHE[uid];
-      return { valid: true, nickname: c.nickname, region: c.region, verified: true, source: "tharustore-cache" };
+      if (tharu.pending && tharu.source === "tharustore-ratelimit") return { valid: true, pending: true, verified: false, source: "tharustore-ratelimit" };
     }
     const real = await realGarenaLookup(uid);
     if (real && real.valid) return real;

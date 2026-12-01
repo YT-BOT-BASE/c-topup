@@ -43,6 +43,21 @@ export async function POST(req: Request){
       });
     }
 
+    // Rate limited — Tharustore 20/10min exceeded, retry in ~1 min (do not treat as not-found)
+    if (result.pending && result.source === "tharustore-ratelimit") {
+      return NextResponse.json({
+        valid: true,
+        verified: false,
+        pending: true,
+        uid,
+        region: "SG",
+        source: "tharustore-ratelimit",
+        message: `Too many checks — please wait 60 seconds and try again (Tharustore rate limit 20/10min)`,
+        messageSi: `වැඩිපුර Check කළා — තප්පර 60ක් ඉඳලා නැවත Try කරන්න`,
+        nickname: null,
+      });
+    }
+
     // Pending manual verification (SG Sri Lanka) — NOT fake, admin will verify via Garena Friends
     if (result.pending || (result.valid && !result.verified)) {
       // For demo whitelist we may have nickname
